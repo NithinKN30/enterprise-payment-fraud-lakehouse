@@ -2,7 +2,7 @@ import csv
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from backend.fraud_rules import detect_fraud
+from backend.fraud_rules import detect_fraud_batch
 
 from fastapi import FastAPI, HTTPException, Query
 
@@ -210,7 +210,9 @@ def get_stats():
     finally:
         connection.close()
 @app.get("/api/suspicious-transactions")
-def get_suspicious_transactions():
+def get_suspicious_transactions(
+    window_seconds: int = Query(default=60, ge=1, le=86400),
+):
     connection = get_connection()
 
     try:
@@ -222,12 +224,12 @@ def get_suspicious_transactions():
             """
         ).fetchall()
 
+        transactions = [dict(row) for row in rows]
+        all_reasons = detect_fraud_batch(transactions, window_seconds)
+
         suspicious_transactions = []
 
-        for row in rows:
-            transaction = dict(row)
-            reasons = detect_fraud(transaction)
-
+        for transaction, reasons in zip(transactions, all_reasons):
             if reasons:
                 transaction["fraud_reasons"] = reasons
                 transaction["risk_level"] = (
