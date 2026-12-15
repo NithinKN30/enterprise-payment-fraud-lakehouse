@@ -17,6 +17,7 @@
 
         <p class="nav-label">WORKSPACE</p>
         <a class="nav-item active" href="#">▦ Dashboard</a>
+        <a class="nav-item" href="#risk-overview">◈ Risk Overview</a>
         <a class="nav-item" href="#transactions">⇄ Transactions</a>
         <a class="nav-item" href="#analytics">◷ Analytics</a>
 
@@ -73,6 +74,42 @@
 </article>
         </section>
 
+        <section class="content-card risk-overview" id="risk-overview">
+            <div class="section-heading">
+                <div>
+                    <h2>Risk Overview</h2>
+                    <p>Every transaction scored 0–100 from fraud rules and customer history.</p>
+                </div>
+                <div class="risk-average">
+                    <span>Average risk score</span>
+                    <strong id="average-risk-score">—</strong>
+                </div>
+            </div>
+
+            <div class="risk-tiles" id="risk-tiles">
+                <article class="risk-tile" data-category="LOW">
+                    <p><span class="risk-icon" aria-hidden="true">●</span> Low</p>
+                    <h3 id="risk-count-LOW">—</h3>
+                    <small id="risk-range-LOW">Score 0–24</small>
+                </article>
+                <article class="risk-tile" data-category="MEDIUM">
+                    <p><span class="risk-icon" aria-hidden="true">◆</span> Medium</p>
+                    <h3 id="risk-count-MEDIUM">—</h3>
+                    <small id="risk-range-MEDIUM">Score 25–49</small>
+                </article>
+                <article class="risk-tile" data-category="HIGH">
+                    <p><span class="risk-icon" aria-hidden="true">▲</span> High</p>
+                    <h3 id="risk-count-HIGH">—</h3>
+                    <small id="risk-range-HIGH">Score 50–74</small>
+                </article>
+                <article class="risk-tile" data-category="CRITICAL">
+                    <p><span class="risk-icon" aria-hidden="true">✖</span> Critical</p>
+                    <h3 id="risk-count-CRITICAL">—</h3>
+                    <small id="risk-range-CRITICAL">Score 75–100</small>
+                </article>
+            </div>
+        </section>
+
         <section class="content-card" id="transactions">
             <div class="section-heading">
                 <div>
@@ -80,11 +117,21 @@
                     <p>Review and filter payment activity.</p>
                 </div>
 
-                <select id="status-filter">
-                    <option value="">All statuses</option>
-                    <option value="SUCCESS">Successful</option>
-                    <option value="FAILED">Failed</option>
-                </select>
+                <div class="filters">
+                    <select id="status-filter" aria-label="Filter by status">
+                        <option value="">All statuses</option>
+                        <option value="SUCCESS">Successful</option>
+                        <option value="FAILED">Failed</option>
+                    </select>
+
+                    <select id="risk-filter" aria-label="Filter by risk category">
+                        <option value="">All risk levels</option>
+                        <option value="LOW">Low</option>
+                        <option value="MEDIUM">Medium</option>
+                        <option value="HIGH">High</option>
+                        <option value="CRITICAL">Critical</option>
+                    </select>
+                </div>
             </div>
 
             <div class="table-wrapper">
@@ -97,11 +144,13 @@
                             <th>Amount</th>
                             <th>Method</th>
                             <th>Status</th>
+                            <th>Risk Score</th>
+                            <th>Risk</th>
                         </tr>
                     </thead>
                     <tbody id="transactions-table">
                         <tr>
-                            <td colspan="6">Loading transactions...</td>
+                            <td colspan="8">Loading transactions...</td>
                         </tr>
                     </tbody>
                 </table>
@@ -163,7 +212,7 @@
     <div class="section-heading">
         <div>
             <h2>Suspicious Transactions</h2>
-            <p>Transactions flagged by fraud detection rules.</p>
+            <p>Transactions with at least one risk factor, highest score first.</p>
         </div>
         <span class="risk-indicator">Risk Monitoring</span>
     </div>
@@ -175,13 +224,14 @@
                     <th>Transaction ID</th>
                     <th>Customer</th>
                     <th>Amount</th>
-                    <th>Risk Level</th>
-                    <th>Detection Reason</th>
+                    <th>Risk Score</th>
+                    <th>Risk</th>
+                    <th>Detection Reasons</th>
                 </tr>
             </thead>
             <tbody id="suspicious-table">
                 <tr>
-                    <td colspan="5">Loading suspicious transactions...</td>
+                    <td colspan="6">Loading suspicious transactions...</td>
                 </tr>
             </tbody>
         </table>

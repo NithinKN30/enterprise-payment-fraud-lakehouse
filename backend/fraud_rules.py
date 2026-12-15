@@ -6,6 +6,30 @@ from typing import Any
 
 RAPID_REPEAT_WINDOW_SECONDS = 60
 
+HIGH_VALUE_THRESHOLD = 10000
+VERY_HIGH_VALUE_THRESHOLD = 50000
+
+REASON_HIGH_VALUE = "High-value transaction"
+REASON_FAILED = "Failed transaction"
+REASON_VERY_HIGH_VALUE = "Very high transaction amount"
+
+
+def parse_amount(value: Any) -> float:
+    """
+    Convert a transaction amount to float. Missing, unparseable or NaN
+    amounts are treated as 0 so a single bad row cannot break a batch.
+    """
+
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+    if amount != amount:  # NaN
+        return 0.0
+
+    return amount
+
 
 def detect_fraud(transaction: dict[str, Any]) -> list[str]:
     """
@@ -15,25 +39,25 @@ def detect_fraud(transaction: dict[str, Any]) -> list[str]:
 
     reasons = []
 
-    amount = float(transaction.get("transaction_amount", 0))
-    status = str(transaction.get("status", "")).upper()
+    amount = parse_amount(transaction.get("transaction_amount", 0))
+    status = str(transaction.get("status") or "").upper()
 
     # Rule 1: High-value transaction
-    if amount >= 10000:
-        reasons.append("High-value transaction")
+    if amount >= HIGH_VALUE_THRESHOLD:
+        reasons.append(REASON_HIGH_VALUE)
 
     # Rule 2: Failed transaction
     if status == "FAILED":
-        reasons.append("Failed transaction")
+        reasons.append(REASON_FAILED)
 
     # Rule 3: Unusually large transaction
-    if amount >= 50000:
-        reasons.append("Very high transaction amount")
+    if amount >= VERY_HIGH_VALUE_THRESHOLD:
+        reasons.append(REASON_VERY_HIGH_VALUE)
 
     return reasons
 
 
-def _parse_timestamp(value: Any) -> datetime | None:
+def parse_timestamp(value: Any) -> datetime | None:
     """
     Parse a transaction timestamp. Returns None for missing, unparseable
     or timezone-aware values (aware and naive datetimes cannot be compared).
@@ -53,13 +77,15 @@ def _parse_timestamp(value: Any) -> datetime | None:
     return parsed
 
 
-def _rapid_repeat_reasons_by_index(
+def rapid_repeat_counts_by_index(
     transactions: list[dict[str, Any]],
-    window_seconds: int,
-) -> dict[int, str]:
+    window_seconds: int = RAPID_REPEAT_WINDOW_SECONDS,
+) -> dict[int, int]:
     """
     Core of the rapid-repeat rule. Returns a mapping of list position ->
-    reason, so rows are tracked by position rather than by transaction_id.
+    number of that customer's transactions within +/- window_seconds
+    (including itself). Only positions with a count above 1 are returned.
+    Rows are tracked by position rather than by transaction_id.
     Rows with a missing customer_id or unparseable timestamp are skipped.
     """
 
@@ -74,16 +100,16 @@ def _rapid_repeat_reasons_by_index(
         if not customer_id:
             continue
 
-        timestamp = _parse_timestamp(transaction.get("transaction_timestamp"))
+        timestamp = parse_timestamp(transaction.get("transaction_timestamp"))
 
         if timestamp is None:
             continue
 
         by_customer.setdefault(str(customer_id), []).append((timestamp, index))
 
-    results: dict[int, str] = {}
+    results: dict[int, int] = {}
 
-    for customer_id, entries in by_customer.items():
+    for entries in by_customer.values():
         entries.sort(key=lambda entry: entry[0])
         times = [timestamp for timestamp, _ in entries]
 
@@ -95,12 +121,30 @@ def _rapid_repeat_reasons_by_index(
             count = right - left
 
             if count > 1:
-                results[index] = (
-                    f"Rapid repeat transactions: customer {customer_id} "
-                    f"made {count} transactions within {window_seconds} seconds"
-                )
+                results[index] = count
 
     return results
+
+
+def rapid_repeat_reason(customer_id: Any, count: int, window_seconds: int) -> str:
+    return (
+        f"Rapid repeat transactions: customer {customer_id} "
+        f"made {count} transactions within {window_seconds} seconds"
+    )
+
+
+def _rapid_repeat_reasons_by_index(
+    transactions: list[dict[str, Any]],
+    window_seconds: int,
+) -> dict[int, str]:
+    return {
+        index: rapid_repeat_reason(
+            transactions[index].get("customer_id"), count, window_seconds
+        )
+        for index, count in rapid_repeat_counts_by_index(
+            transactions, window_seconds
+        ).items()
+    }
 
 
 def detect_rapid_repeat_transactions(

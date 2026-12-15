@@ -2,9 +2,18 @@ import csv
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from backend.fraud_rules import detect_fraud_batch
+from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Query
+
+from backend.fraud_rules import RAPID_REPEAT_WINDOW_SECONDS
+from backend.risk_scoring import (
+    MAX_SCORE,
+    MIN_SCORE,
+    RISK_CATEGORIES,
+    RISK_CATEGORY_THRESHOLDS,
+    assess_transactions,
+)
 
 from backend.database import get_connection, initialize_database
 from backend.models import Transaction
@@ -86,38 +95,70 @@ def home():
     }
 
 
-@app.get("/api/transactions")
-def get_transactions(
-    status: str | None = None,
-    limit: int = Query(default=100, ge=1, le=1000),
-):
+RiskCategory = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+
+WindowSeconds = Query(
+    default=RAPID_REPEAT_WINDOW_SECONDS,
+    ge=1,
+    le=86400,
+    description="Rapid-repeat window in seconds.",
+)
+
+
+def load_scored_transactions(window_seconds: int) -> list[dict[str, Any]]:
+    """
+    Load every transaction (newest first) with its risk assessment attached.
+    All rows are scored together so rapid-repeat and customer-history checks
+    see the full dataset, regardless of any later filtering.
+    """
+
     connection = get_connection()
 
     try:
-        if status:
-            rows = connection.execute(
-                """
-                SELECT * FROM transactions
-                WHERE UPPER(status) = UPPER(?)
-                ORDER BY transaction_timestamp DESC
-                LIMIT ?
-                """,
-                (status, limit),
-            ).fetchall()
-        else:
-            rows = connection.execute(
-                """
-                SELECT * FROM transactions
-                ORDER BY transaction_timestamp DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-
-        return [dict(row) for row in rows]
-
+        rows = connection.execute(
+            """
+            SELECT *
+            FROM transactions
+            ORDER BY transaction_timestamp DESC
+            """
+        ).fetchall()
     finally:
         connection.close()
+
+    transactions = [dict(row) for row in rows]
+
+    for transaction, assessment in zip(
+        transactions, assess_transactions(transactions, window_seconds)
+    ):
+        transaction.update(assessment.to_dict())
+        transaction["fraud_reasons"] = assessment.reasons
+        # Kept for backward compatibility; same value as risk_category.
+        transaction["risk_level"] = assessment.category
+
+    return transactions
+
+
+@app.get("/api/transactions")
+def get_transactions(
+    status: str | None = None,
+    risk_category: RiskCategory | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    window_seconds: int = WindowSeconds,
+):
+    transactions = load_scored_transactions(window_seconds)
+
+    if status:
+        transactions = [
+            t for t in transactions
+            if str(t["status"]).upper() == status.upper()
+        ]
+
+    if risk_category:
+        transactions = [
+            t for t in transactions if t["risk_category"] == risk_category
+        ]
+
+    return transactions[:limit]
 
 
 @app.get("/api/stats")
@@ -211,36 +252,47 @@ def get_stats():
         connection.close()
 @app.get("/api/suspicious-transactions")
 def get_suspicious_transactions(
-    window_seconds: int = Query(default=60, ge=1, le=86400),
+    window_seconds: int = WindowSeconds,
 ):
-    connection = get_connection()
+    return [
+        transaction
+        for transaction in load_scored_transactions(window_seconds)
+        if transaction["risk_reasons"]
+    ]
 
-    try:
-        rows = connection.execute(
-            """
-            SELECT *
-            FROM transactions
-            ORDER BY transaction_timestamp DESC
-            """
-        ).fetchall()
 
-        transactions = [dict(row) for row in rows]
-        all_reasons = detect_fraud_batch(transactions, window_seconds)
+@app.get("/api/risk-summary")
+def get_risk_summary(
+    window_seconds: int = WindowSeconds,
+):
+    transactions = load_scored_transactions(window_seconds)
+    total = len(transactions)
 
-        suspicious_transactions = []
+    counts = {category: 0 for category in RISK_CATEGORIES}
+    for transaction in transactions:
+        counts[transaction["risk_category"]] += 1
 
-        for transaction, reasons in zip(transactions, all_reasons):
-            if reasons:
-                transaction["fraud_reasons"] = reasons
-                transaction["risk_level"] = (
-                    "HIGH"
-                    if transaction["transaction_amount"] >= 50000
-                    else "MEDIUM"
-                )
+    average_score = (
+        sum(t["risk_score"] for t in transactions) / total if total else 0
+    )
 
-                suspicious_transactions.append(transaction)
+    upper_bounds = {}
+    previous_lower = MAX_SCORE + 1
+    for category, lower_bound in RISK_CATEGORY_THRESHOLDS:
+        upper_bounds[category] = previous_lower - 1
+        previous_lower = lower_bound
 
-        return suspicious_transactions
-
-    finally:
-        connection.close()
+    return {
+        "total_transactions": total,
+        "average_risk_score": round(average_score, 2),
+        "category_counts": counts,
+        "categories": [
+            {
+                "category": category,
+                "min_score": lower_bound,
+                "max_score": upper_bounds[category],
+            }
+            for category, lower_bound in reversed(RISK_CATEGORY_THRESHOLDS)
+        ],
+        "score_range": {"min": MIN_SCORE, "max": MAX_SCORE},
+    }

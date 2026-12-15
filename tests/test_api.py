@@ -18,6 +18,8 @@ def insert_row(
     timestamp,
     amount,
     status="SUCCESS",
+    country="US",
+    device_id="DEV1",
 ):
     connection = database.get_connection()
     try:
@@ -32,8 +34,8 @@ def insert_row(
                 "USD",
                 "CARD",
                 "PURCHASE",
-                "US",
-                "DEV1",
+                country,
+                device_id,
                 status,
             ),
         )
@@ -107,12 +109,15 @@ def test_clean_non_repeat_transaction_absent(client):
 
 
 def test_risk_level_is_correct(client):
+    # risk_level is kept as an alias of risk_category.
     rows = by_id(client.get("/api/suspicious-transactions").json())
 
-    assert rows["V1"]["risk_level"] == "HIGH"
-    assert rows["H1"]["risk_level"] == "MEDIUM"
-    assert rows["A1"]["risk_level"] == "MEDIUM"
-    assert rows["F1"]["risk_level"] == "MEDIUM"
+    assert rows["V1"]["risk_level"] == "HIGH"  # 35 + 30
+    assert rows["H1"]["risk_level"] == "HIGH"  # 35 + 25 rapid repeat
+    assert rows["A1"]["risk_level"] == "MEDIUM"  # 25 rapid repeat
+    assert rows["F1"]["risk_level"] == "MEDIUM"  # 25 failed
+    for row in rows.values():
+        assert row["risk_level"] == row["risk_category"]
 
 
 def test_results_ordered_by_timestamp_desc(client):
@@ -159,4 +164,153 @@ def test_row_with_empty_transaction_id_keeps_original_reasons(client):
         "Failed transaction",
         "Very high transaction amount",
     ]
-    assert empty_id_rows[0]["risk_level"] == "HIGH"
+    assert empty_id_rows[0]["risk_level"] == "CRITICAL"
+    assert empty_id_rows[0]["risk_score"] == 90
+
+
+# ---------------------------------------------------------------------------
+# Risk scoring in API responses
+# ---------------------------------------------------------------------------
+
+RISK_CATEGORIES = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+
+
+def test_every_transaction_has_risk_fields(client):
+    payload = client.get("/api/transactions").json()
+
+    assert len(payload) == 7
+    for row in payload:
+        assert isinstance(row["risk_score"], int)
+        assert 0 <= row["risk_score"] <= 100
+        assert row["risk_category"] in RISK_CATEGORIES
+        assert isinstance(row["risk_reasons"], list)
+        assert row["risk_score"] == min(
+            100, sum(reason["points"] for reason in row["risk_reasons"])
+        )
+        assert row["fraud_reasons"] == [
+            reason["description"] for reason in row["risk_reasons"]
+        ]
+
+
+def test_transaction_risk_values(client):
+    rows = by_id(client.get("/api/transactions").json())
+
+    expected = {
+        "C1": (0, "LOW"),
+        "F1": (25, "MEDIUM"),
+        "A1": (25, "MEDIUM"),
+        "A2": (25, "MEDIUM"),
+        "H1": (60, "HIGH"),
+        "H2": (25, "MEDIUM"),
+        "V1": (65, "HIGH"),
+    }
+    actual = {
+        tid: (row["risk_score"], row["risk_category"]) for tid, row in rows.items()
+    }
+    assert actual == expected
+
+    assert rows["C1"]["risk_reasons"] == []
+    assert rows["H1"]["risk_reasons"] == [
+        {"code": "HIGH_VALUE", "description": "High-value transaction", "points": 35},
+        {
+            "code": "RAPID_REPEAT",
+            "description": "Rapid repeat transactions: customer CUST_H made 2 transactions within 60 seconds",
+            "points": 25,
+        },
+    ]
+
+
+def test_suspicious_transactions_include_risk_fields(client):
+    payload = client.get("/api/suspicious-transactions").json()
+
+    assert payload
+    for row in payload:
+        assert row["risk_score"] > 0
+        assert row["risk_reasons"]
+        assert row["risk_category"] in RISK_CATEGORIES
+
+
+def test_transactions_filter_by_risk_category(client):
+    high = client.get("/api/transactions?risk_category=HIGH").json()
+
+    assert {row["transaction_id"] for row in high} == {"H1", "V1"}
+
+
+def test_transactions_invalid_risk_category_is_rejected(client):
+    assert client.get("/api/transactions?risk_category=SEVERE").status_code == 422
+
+
+def test_transactions_status_filter_and_limit_keep_scores(client):
+    failed = client.get("/api/transactions?status=failed").json()
+    assert [(r["transaction_id"], r["risk_score"]) for r in failed] == [("F1", 25)]
+
+    limited = client.get("/api/transactions?limit=2").json()
+    assert len(limited) == 2
+    # Scores come from the full dataset: H1 still sees its repeat partner
+    # even when that partner is outside the returned page.
+    first_page = client.get("/api/transactions?limit=1").json()
+    assert first_page[0]["transaction_id"] == "H2"
+    assert first_page[0]["risk_score"] == 25
+
+
+def test_transactions_window_seconds_changes_scores(client):
+    rows = by_id(client.get("/api/transactions?window_seconds=5").json())
+
+    assert rows["A1"]["risk_score"] == 0
+    assert rows["H1"]["risk_score"] == 35
+    assert rows["H1"]["risk_category"] == "MEDIUM"
+
+
+def test_unusual_pattern_reported_through_api(client):
+    for i in range(3):
+        insert_row(f"P{i}", "CUST_P", f"2026-10-0{i + 1} 12:00:00", 100.0, country="IN", device_id="DEV_P")
+    insert_row("P_ODD", "CUST_P", "2026-10-12 12:00:00", 5000.0, country="AE", device_id="DEV_X")
+
+    rows = by_id(client.get("/api/suspicious-transactions").json())
+
+    assert [r["code"] for r in rows["P_ODD"]["risk_reasons"]] == [
+        "UNUSUAL_AMOUNT",
+        "NEW_COUNTRY",
+        "NEW_DEVICE",
+    ]
+    assert rows["P_ODD"]["risk_score"] == 50
+    assert rows["P_ODD"]["risk_category"] == "HIGH"
+    for i in range(3):
+        assert f"P{i}" not in rows
+
+
+def test_risk_summary(client):
+    response = client.get("/api/risk-summary")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total_transactions"] == 7
+    assert body["category_counts"] == {"LOW": 1, "MEDIUM": 4, "HIGH": 2, "CRITICAL": 0}
+    assert body["average_risk_score"] == round((0 + 25 * 4 + 60 + 65) / 7, 2)
+    assert body["categories"] == [
+        {"category": "LOW", "min_score": 0, "max_score": 24},
+        {"category": "MEDIUM", "min_score": 25, "max_score": 49},
+        {"category": "HIGH", "min_score": 50, "max_score": 74},
+        {"category": "CRITICAL", "min_score": 75, "max_score": 100},
+    ]
+    assert body["score_range"] == {"min": 0, "max": 100}
+
+
+def test_risk_summary_with_empty_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "transactions.db")
+    database.initialize_database()
+
+    with TestClient(app) as test_client:
+        body = test_client.get("/api/risk-summary").json()
+        assert test_client.get("/api/transactions").json() == []
+        assert test_client.get("/api/suspicious-transactions").json() == []
+
+    assert body["total_transactions"] == 0
+    assert body["average_risk_score"] == 0
+    assert body["category_counts"] == {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
+
+
+def test_risk_endpoints_reject_bad_window(client):
+    for path in ("/api/transactions", "/api/risk-summary"):
+        assert client.get(f"{path}?window_seconds=0").status_code == 422

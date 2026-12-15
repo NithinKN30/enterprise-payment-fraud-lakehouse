@@ -68,10 +68,13 @@ paymentMethods.innerHTML = stats.payment_methods.map(method => `
 
 async function fetchTransactions() {
     const status = document.getElementById("status-filter").value;
+    const risk = document.getElementById("risk-filter").value;
 
-    const query = status
-        ? `?status=${encodeURIComponent(status)}`
-        : "";
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (risk) params.set("risk_category", risk);
+
+    const query = params.toString() ? `?${params}` : "";
 
     const response = await fetch(
         `${API_BASE}/api/transactions${query}`
@@ -88,7 +91,7 @@ async function fetchTransactions() {
     if (transactions.length === 0) {
         table.innerHTML = `
             <tr>
-                <td colspan="6">No transactions found.</td>
+                <td colspan="8">No transactions found.</td>
             </tr>
         `;
         return;
@@ -118,6 +121,8 @@ async function fetchTransactions() {
                         ${escapeHTML(transaction.status)}
                     </span>
                 </td>
+                <td>${riskScoreMeter(transaction.risk_score, transaction.risk_category)}</td>
+                <td>${riskBadge(transaction.risk_category)}</td>
             </tr>
         `;
     }).join("");
@@ -147,13 +152,17 @@ async function fetchSuspiciousTransactions() {
     if (transactions.length === 0) {
         table.innerHTML = `
             <tr>
-                <td colspan="5">No suspicious transactions detected.</td>
+                <td colspan="6">No suspicious transactions detected.</td>
             </tr>
         `;
         return;
     }
 
-    table.innerHTML = transactions.map(transaction => `
+    const sorted = [...transactions].sort(
+        (a, b) => b.risk_score - a.risk_score
+    );
+
+    table.innerHTML = sorted.map(transaction => `
         <tr>
             <td>${escapeHTML(transaction.transaction_id)}</td>
             <td>${escapeHTML(transaction.customer_id)}</td>
@@ -161,14 +170,88 @@ async function fetchSuspiciousTransactions() {
                 style: "currency",
                 currency: transaction.currency || "INR"
             }).format(transaction.transaction_amount)}</td>
-            <td>
-                <span class="status-badge status-failed">
-                    ${escapeHTML(transaction.risk_level)}
-                </span>
+            <td>${riskScoreMeter(transaction.risk_score, transaction.risk_category)}</td>
+            <td>${riskBadge(transaction.risk_category)}</td>
+            <td class="risk-reasons">
+                <ul>
+                    ${transaction.risk_reasons.map(reason => `
+                        <li>
+                            <span class="reason-points">+${Number(reason.points)}</span>
+                            ${escapeHTML(reason.description)}
+                        </li>
+                    `).join("")}
+                </ul>
             </td>
-            <td>${transaction.fraud_reasons.map(escapeHTML).join(", ")}</td>
         </tr>
     `).join("");
+}
+
+
+const RISK_ICONS = {
+    LOW: "●",
+    MEDIUM: "◆",
+    HIGH: "▲",
+    CRITICAL: "✖"
+};
+
+function riskClass(category) {
+    return Object.hasOwn(RISK_ICONS, category)
+        ? `risk-${category.toLowerCase()}`
+        : "";
+}
+
+function riskBadge(category) {
+    const label = String(category ?? "");
+    const icon = RISK_ICONS[label] ?? "";
+
+    return `
+        <span class="risk-badge ${riskClass(label)}">
+            <span class="risk-icon" aria-hidden="true">${icon}</span>
+            ${escapeHTML(label)}
+        </span>
+    `;
+}
+
+function riskScoreMeter(score, category) {
+    const value = Math.max(0, Math.min(100, Number(score) || 0));
+
+    return `
+        <div class="risk-meter ${riskClass(category)}"
+             title="Risk score ${value} of 100 (${escapeHTML(category)})">
+            <strong>${value}</strong>
+            <div class="risk-meter-track" role="meter" aria-valuemin="0"
+                 aria-valuemax="100" aria-valuenow="${value}"
+                 aria-label="Risk score">
+                <div class="risk-meter-fill" style="width: ${value}%"></div>
+            </div>
+        </div>
+    `;
+}
+
+
+async function fetchRiskSummary() {
+    const response = await fetch(`${API_BASE}/api/risk-summary`);
+
+    if (!response.ok) {
+        throw new Error("Unable to load risk summary.");
+    }
+
+    const summary = await response.json();
+
+    document.getElementById("average-risk-score").textContent =
+        `${Number(summary.average_risk_score || 0).toFixed(1)} / 100`;
+
+    for (const { category, min_score, max_score } of summary.categories) {
+        const count = summary.category_counts[category] || 0;
+        const share = summary.total_transactions
+            ? ((count / summary.total_transactions) * 100).toFixed(1)
+            : "0.0";
+
+        document.getElementById(`risk-count-${category}`).textContent =
+            count.toLocaleString("en-IN");
+        document.getElementById(`risk-range-${category}`).textContent =
+            `Score ${min_score}–${max_score} · ${share}% of transactions`;
+    }
 }
 
 
@@ -177,14 +260,15 @@ async function refreshDashboard() {
         await Promise.all([
             fetchStats(),
             fetchTransactions(),
-	    fetchSuspiciousTransactions()
+            fetchSuspiciousTransactions(),
+            fetchRiskSummary()
         ]);
     } catch (error) {
         console.error(error);
 
         document.getElementById("transactions-table").innerHTML = `
             <tr>
-                <td colspan="6">Unable to load dashboard data. Please refresh.</td>
+                <td colspan="8">Unable to load dashboard data. Please refresh.</td>
             </tr>
         `;
     }
@@ -193,6 +277,9 @@ async function refreshDashboard() {
 
 document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("status-filter")
+        .addEventListener("change", fetchTransactions);
+
+    document.getElementById("risk-filter")
         .addEventListener("change", fetchTransactions);
 
     refreshDashboard();
