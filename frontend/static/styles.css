@@ -566,7 +566,35 @@ footer {
 
 .filters {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 10px;
+}
+
+.filters input[type="search"],
+.clear-filters {
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 13px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.filters input[type="search"] {
+    min-width: 240px;
+}
+
+.clear-filters {
+    cursor: pointer;
+}
+
+.filters input[type="search"]:focus-visible,
+.filters select:focus-visible,
+.clear-filters:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
 }
 
 .risk-reasons {
@@ -605,6 +633,10 @@ footer {
     .section-heading {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .filters {
+        justify-content: flex-start;
     }
 
     .risk-average {

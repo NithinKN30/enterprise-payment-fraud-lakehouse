@@ -138,25 +138,73 @@ def load_scored_transactions(window_seconds: int) -> list[dict[str, Any]]:
     return transactions
 
 
+def filter_transactions(
+    transactions: list[dict[str, Any]],
+    search: str | None = None,
+    payment_method: str | None = None,
+    status: str | None = None,
+    risk_category: str | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Apply the dashboard filters to already-scored transactions. Every filter
+    that is supplied must match (AND); blank or missing filters are ignored.
+
+    - search: case-insensitive partial match on transaction_id or customer_id
+    - payment_method / status: case-insensitive exact match
+    - risk_category: exact match on the computed risk category
+    """
+
+    search_term = (search or "").strip().upper()
+    method = (payment_method or "").strip().upper()
+    wanted_status = (status or "").strip().upper()
+
+    def matches(transaction: dict[str, Any]) -> bool:
+        if search_term and not (
+            search_term in str(transaction["transaction_id"]).upper()
+            or search_term in str(transaction["customer_id"]).upper()
+        ):
+            return False
+
+        if method and str(transaction["payment_method"]).upper() != method:
+            return False
+
+        if wanted_status and str(transaction["status"]).upper() != wanted_status:
+            return False
+
+        if risk_category and transaction["risk_category"] != risk_category:
+            return False
+
+        return True
+
+    return [transaction for transaction in transactions if matches(transaction)]
+
+
 @app.get("/api/transactions")
 def get_transactions(
+    search: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Partial, case-insensitive match on transaction ID or customer ID.",
+    ),
+    payment_method: str | None = Query(
+        default=None,
+        max_length=50,
+        description="Payment method, e.g. UPI or CARD (case-insensitive).",
+    ),
     status: str | None = None,
     risk_category: RiskCategory | None = None,
     limit: int = Query(default=100, ge=1, le=1000),
     window_seconds: int = WindowSeconds,
 ):
-    transactions = load_scored_transactions(window_seconds)
-
-    if status:
-        transactions = [
-            t for t in transactions
-            if str(t["status"]).upper() == status.upper()
-        ]
-
-    if risk_category:
-        transactions = [
-            t for t in transactions if t["risk_category"] == risk_category
-        ]
+    # Scoring runs on the full dataset first so filtering never changes a
+    # transaction's risk score.
+    transactions = filter_transactions(
+        load_scored_transactions(window_seconds),
+        search=search,
+        payment_method=payment_method,
+        status=status,
+        risk_category=risk_category,
+    )
 
     return transactions[:limit]
 

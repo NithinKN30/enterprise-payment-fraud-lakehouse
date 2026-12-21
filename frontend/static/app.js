@@ -63,35 +63,98 @@ paymentMethods.innerHTML = stats.payment_methods.map(method => `
         </strong>
     </div>
 `).join("");
+
+    populatePaymentMethodFilter(stats.payment_methods);
 }
 
 
-async function fetchTransactions() {
+// Payment method options come from the methods actually present in the
+// database, so new methods appear without a frontend change.
+function populatePaymentMethodFilter(paymentMethods) {
+    const select = document.getElementById("method-filter");
+    const selected = select.value;
+
+    const methods = [...new Set(
+        paymentMethods.map(method => String(method.payment_method ?? ""))
+    )].filter(Boolean).sort();
+
+    select.innerHTML = `<option value="">All payment methods</option>` +
+        methods.map(method => `
+            <option value="${escapeHTML(method)}">${escapeHTML(method)}</option>
+        `).join("");
+
+    if (methods.includes(selected)) {
+        select.value = selected;
+    }
+}
+
+
+const FILTER_IDS = [
+    "search-filter",
+    "method-filter",
+    "status-filter",
+    "risk-filter"
+];
+
+function buildTransactionQuery() {
+    const params = new URLSearchParams();
+
+    const search = document.getElementById("search-filter").value.trim();
+    const method = document.getElementById("method-filter").value;
     const status = document.getElementById("status-filter").value;
     const risk = document.getElementById("risk-filter").value;
 
-    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (method) params.set("payment_method", method);
     if (status) params.set("status", status);
     if (risk) params.set("risk_category", risk);
 
-    const query = params.toString() ? `?${params}` : "";
+    return params.toString() ? `?${params}` : "";
+}
 
-    const response = await fetch(
-        `${API_BASE}/api/transactions${query}`
-    );
+// Only the most recent request may update the table, so a slow response
+// for an older filter combination cannot overwrite a newer one.
+let latestTransactionRequest = 0;
 
-    if (!response.ok) {
-        throw new Error("Unable to load transactions.");
+async function fetchTransactions() {
+    const requestId = ++latestTransactionRequest;
+    const query = buildTransactionQuery();
+    const table = document.getElementById("transactions-table");
+
+    let transactions;
+
+    try {
+        const response = await fetch(
+            `${API_BASE}/api/transactions${query}`
+        );
+
+        if (!response.ok) {
+            throw new Error("Unable to load transactions.");
+        }
+
+        transactions = await response.json();
+    } catch (error) {
+        if (requestId === latestTransactionRequest) {
+            console.error(error);
+            table.innerHTML = `
+                <tr>
+                    <td colspan="8">Unable to load transactions. Please try again.</td>
+                </tr>
+            `;
+        }
+        return;
     }
 
-    const transactions = await response.json();
-
-    const table = document.getElementById("transactions-table");
+    if (requestId !== latestTransactionRequest) {
+        return;
+    }
 
     if (transactions.length === 0) {
         table.innerHTML = `
             <tr>
-                <td colspan="8">No transactions found.</td>
+                <td colspan="8">${query
+                    ? "No transactions match the selected filters."
+                    : "No transactions found."}</td>
             </tr>
         `;
         return;
@@ -276,11 +339,27 @@ async function refreshDashboard() {
 
 
 document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("status-filter")
-        .addEventListener("change", fetchTransactions);
+    for (const id of ["method-filter", "status-filter", "risk-filter"]) {
+        document.getElementById(id)
+            .addEventListener("change", fetchTransactions);
+    }
 
-    document.getElementById("risk-filter")
-        .addEventListener("change", fetchTransactions);
+    // Wait for a pause in typing before searching.
+    let searchTimer;
+    document.getElementById("search-filter")
+        .addEventListener("input", () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(fetchTransactions, 250);
+        });
+
+    document.getElementById("clear-filters")
+        .addEventListener("click", () => {
+            clearTimeout(searchTimer);
+            for (const id of FILTER_IDS) {
+                document.getElementById(id).value = "";
+            }
+            fetchTransactions();
+        });
 
     refreshDashboard();
 });

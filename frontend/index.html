@@ -118,6 +118,15 @@
                 </div>
 
                 <div class="filters">
+                    <input type="search" id="search-filter"
+                           placeholder="Search transaction or customer ID"
+                           aria-label="Search by transaction ID or customer ID"
+                           maxlength="100" autocomplete="off">
+
+                    <select id="method-filter" aria-label="Filter by payment method">
+                        <option value="">All payment methods</option>
+                    </select>
+
                     <select id="status-filter" aria-label="Filter by status">
                         <option value="">All statuses</option>
                         <option value="SUCCESS">Successful</option>
@@ -131,6 +140,10 @@
                         <option value="HIGH">High</option>
                         <option value="CRITICAL">Critical</option>
                     </select>
+
+                    <button type="button" id="clear-filters" class="clear-filters">
+                        Clear filters
+                    </button>
                 </div>
             </div>
 
