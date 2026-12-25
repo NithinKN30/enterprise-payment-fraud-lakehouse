@@ -128,11 +128,11 @@ def test_rapid_repeat_points_scale_with_burst_size(count, points):
         (10000, "SUCCESS", 35, "MEDIUM"),
         (49999.99, "SUCCESS", 35, "MEDIUM"),
         (50000, "SUCCESS", 65, "HIGH"),
-        (75, "FAILED", 25, "MEDIUM"),
-        (75, "failed", 25, "MEDIUM"),
-        (20000, "FAILED", 60, "HIGH"),
-        (60000, "FAILED", 90, "CRITICAL"),
-    ],
+        (75, "FAILED", 0, "LOW"),
+        (75, "failed", 0, "LOW"),
+        (20000, "FAILED", 35, "MEDIUM"),
+        (60000, "FAILED", 65, "HIGH"),
+]
 )
 def test_single_transaction_rule_scores(amount, status, expected_score, expected_category):
     assessment = assess_transaction(make_txn(amount=amount, status=status))
@@ -145,15 +145,13 @@ def test_reasons_include_points_and_match_existing_rule_text():
     assessment = assess_transaction(make_txn(amount=60000, status="FAILED"))
 
     assert [f.to_dict() for f in assessment.factors] == [
-        {"code": "HIGH_VALUE", "description": "High-value transaction", "points": 35},
-        {"code": "FAILED", "description": "Failed transaction", "points": 25},
-        {"code": "VERY_HIGH_VALUE", "description": "Very high transaction amount", "points": 30},
-    ]
+    {"code": "HIGH_VALUE", "description": "High-value transaction", "points": 35},
+    {"code": "VERY_HIGH_VALUE", "description": "Very high transaction amount", "points": 30},
+]
     assert assessment.reasons == [
         "High-value transaction",
-        "Failed transaction",
         "Very high transaction amount",
-    ]
+]
 
 
 def test_score_always_equals_sum_of_reason_points_when_under_cap():
@@ -229,8 +227,7 @@ def test_batch_returns_one_assessment_per_row_in_order():
         make_txn("T3", customer_id="C", amount=60000),
     ]
 
-    assert [a.score for a in assess_transactions(txns)] == [0, 25, 65]
-
+    assert [a.score for a in assess_transactions(txns)] == [0, 0, 65]
 
 def test_batch_empty_input():
     assert assess_transactions([]) == []

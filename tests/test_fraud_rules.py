@@ -40,13 +40,9 @@ def test_very_high_transaction_yields_both_amount_reasons():
     assert "Very high transaction amount" in reasons
 
 
-def test_failed_status_is_flagged_case_insensitively():
-    assert detect_fraud({"transaction_amount": 1, "status": "failed"}) == [
-        "Failed transaction"
-    ]
-    assert detect_fraud({"transaction_amount": 1, "status": "Failed"}) == [
-        "Failed transaction"
-    ]
+def test_failed_status_alone_is_not_flagged():
+    assert detect_fraud({"transaction_amount": 1, "status": "failed"}) == []
+    assert detect_fraud({"transaction_amount": 1, "status": "Failed"}) == []
 
 
 def test_clean_transaction_has_no_reasons():
@@ -212,10 +208,10 @@ def test_batch_returns_one_entry_per_transaction_in_input_order():
     ]
 
     assert detect_fraud_batch(txns) == [
-        [],
-        ["Failed transaction"],
-        ["High-value transaction", "Very high transaction amount"],
-    ]
+    [],
+    [],
+    ["High-value transaction", "Very high transaction amount"],
+]
 
 
 def test_batch_matches_detect_fraud_for_every_row():
@@ -238,9 +234,9 @@ def test_batch_still_applies_original_rules_when_transaction_id_is_empty():
     ]
 
     assert detect_fraud_batch(txns) == [
-        ["High-value transaction", "Failed transaction"],
-        ["High-value transaction", "Very high transaction amount"],
-    ]
+    ["High-value transaction"],
+    ["High-value transaction", "Very high transaction amount"],
+]
 
 
 def test_batch_flags_rapid_repeat_even_without_transaction_ids():

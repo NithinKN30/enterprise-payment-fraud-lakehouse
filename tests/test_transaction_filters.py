@@ -13,17 +13,17 @@ from backend.app import app, filter_transactions
 
 
 # (transaction_id, customer_id, timestamp, amount, payment_method, status)
-# Timestamps are days apart and no customer has more than three rows, so
-# only the amount and status rules contribute to the risk score.
+# Timestamps are days apart and no customer has more than three rows.
+# Failed status alone does not contribute to the risk score.
 ROWS = [
     ("TXN1001", "CUST_A", "2026-10-01 10:00:00", 100.0, "UPI", "SUCCESS"),  # 0 LOW
-    ("TXN1002", "CUST_A", "2026-10-02 10:00:00", 75.0, "CARD", "FAILED"),  # 25 MEDIUM
-    ("TXN1003", "CUST_B", "2026-10-03 10:00:00", 60000.0, "UPI", "FAILED"),  # 90 CRITICAL
+    ("TXN1002", "CUST_A", "2026-10-02 10:00:00", 75.0, "CARD", "FAILED"),  # 0 LOW
+    ("TXN1003", "CUST_B", "2026-10-03 10:00:00", 60000.0, "UPI", "FAILED"),  # 65 HIGH
     ("TXN1004", "CUST_B", "2026-10-04 10:00:00", 60000.0, "CARD", "SUCCESS"),  # 65 HIGH
     ("TXN2001", "CUST_C", "2026-10-05 10:00:00", 50.0, "NETBANKING", "SUCCESS"),  # 0 LOW
     ("TXN2002", "CUST_C", "2026-10-06 10:00:00", 20000.0, "UPI", "SUCCESS"),  # 35 MEDIUM
     ("PAY3001", "CUST_AB", "2026-10-07 10:00:00", 80.0, "CARD", "SUCCESS"),  # 0 LOW
-    ("PAY3002", "TXN_USER", "2026-10-08 10:00:00", 90.0, "UPI", "FAILED"),  # 25 MEDIUM
+    ("PAY3002", "TXN_USER", "2026-10-08 10:00:00", 90.0, "UPI", "FAILED"),  # 0 LOW
 ]
 
 ALL_IDS = {row[0] for row in ROWS}
@@ -187,10 +187,10 @@ def test_filter_by_status(client, status, expected):
 @pytest.mark.parametrize(
     "category, expected",
     [
-        ("LOW", {"TXN1001", "TXN2001", "PAY3001"}),
-        ("MEDIUM", {"TXN1002", "TXN2002", "PAY3002"}),
-        ("HIGH", {"TXN1004"}),
-        ("CRITICAL", {"TXN1003"}),
+        ("LOW", {"TXN1001", "TXN1002", "TXN2001", "PAY3001", "PAY3002"}),
+        ("MEDIUM", {"TXN2002"}),
+        ("HIGH", {"TXN1003", "TXN1004"}),
+        ("CRITICAL", set()),
     ],
 )
 def test_filter_by_risk_category(client, category, expected):
@@ -214,18 +214,18 @@ def test_invalid_risk_category_is_rejected(client):
         ({"search": "TXN10", "status": "FAILED"}, {"TXN1002", "TXN1003"}),
         ({"search": "CUST_C", "risk_category": "MEDIUM"}, {"TXN2002"}),
         ({"payment_method": "UPI", "status": "FAILED"}, {"TXN1003", "PAY3002"}),
-        ({"payment_method": "CARD", "risk_category": "LOW"}, {"PAY3001"}),
+        ({"payment_method": "CARD", "risk_category": "LOW"}, {"PAY3001", "TXN1002"}),
         ({"status": "SUCCESS", "risk_category": "MEDIUM"}, {"TXN2002"}),
         (
             {"payment_method": "UPI", "status": "FAILED", "risk_category": "MEDIUM"},
-            {"PAY3002"},
+            set(),
         ),
         (
             {
                 "search": "cust_b",
                 "payment_method": "upi",
                 "status": "failed",
-                "risk_category": "CRITICAL",
+                "risk_category": "HIGH",
             },
             {"TXN1003"},
         ),
@@ -381,14 +381,13 @@ def test_risk_summary_and_suspicious_endpoints_unchanged(client):
     summary = client.get("/api/risk-summary").json()
     assert summary["total_transactions"] == 8
     assert summary["category_counts"] == {
-        "LOW": 3, "MEDIUM": 3, "HIGH": 1, "CRITICAL": 1,
+        "LOW": 5, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 0,
     }
 
     suspicious = client.get("/api/suspicious-transactions").json()
     assert {row["transaction_id"] for row in suspicious} == {
-        "TXN1002", "TXN1003", "TXN1004", "TXN2002", "PAY3002",
+        "TXN1003", "TXN1004", "TXN2002",
     }
-
 
 def test_transaction_response_shape_unchanged(client):
     row = client.get("/api/transactions", params={"search": "TXN1003"}).json()[0]

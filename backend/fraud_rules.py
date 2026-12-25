@@ -10,7 +10,6 @@ HIGH_VALUE_THRESHOLD = 10000
 VERY_HIGH_VALUE_THRESHOLD = 50000
 
 REASON_HIGH_VALUE = "High-value transaction"
-REASON_FAILED = "Failed transaction"
 REASON_VERY_HIGH_VALUE = "Very high transaction amount"
 
 
@@ -45,10 +44,6 @@ def detect_fraud(transaction: dict[str, Any]) -> list[str]:
     # Rule 1: High-value transaction
     if amount >= HIGH_VALUE_THRESHOLD:
         reasons.append(REASON_HIGH_VALUE)
-
-    # Rule 2: Failed transaction
-    if status == "FAILED":
-        reasons.append(REASON_FAILED)
 
     # Rule 3: Unusually large transaction
     if amount >= VERY_HIGH_VALUE_THRESHOLD:

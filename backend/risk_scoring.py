@@ -15,7 +15,6 @@ from typing import Any
 
 from backend.fraud_rules import (
     RAPID_REPEAT_WINDOW_SECONDS,
-    REASON_FAILED,
     REASON_HIGH_VALUE,
     REASON_VERY_HIGH_VALUE,
     detect_fraud,
@@ -35,7 +34,6 @@ MAX_SCORE = 100
 RISK_WEIGHTS = {
     "HIGH_VALUE": 35,
     "VERY_HIGH_VALUE": 30,
-    "FAILED": 25,
     "RAPID_REPEAT": 25,  # for a burst of 2; see RAPID_REPEAT_* below
     "UNUSUAL_AMOUNT": 25,
     "NEW_COUNTRY": 15,
@@ -67,7 +65,6 @@ UNUSUAL_AMOUNT_STD_DEVIATIONS = 3.0
 # Maps the single-transaction rule reasons from fraud_rules to factor codes.
 _RULE_REASON_CODES = {
     REASON_HIGH_VALUE: "HIGH_VALUE",
-    REASON_FAILED: "FAILED",
     REASON_VERY_HIGH_VALUE: "VERY_HIGH_VALUE",
 }
 

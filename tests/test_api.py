@@ -98,9 +98,8 @@ def test_existing_reasons_still_appear(client):
         "High-value transaction",
         "Rapid repeat transactions: customer CUST_H made 2 transactions within 60 seconds",
     ]
-    assert rows["F1"]["fraud_reasons"] == ["Failed transaction"]
+    assert "F1" not in rows
     assert "Very high transaction amount" in rows["V1"]["fraud_reasons"]
-
 
 def test_clean_non_repeat_transaction_absent(client):
     rows = by_id(client.get("/api/suspicious-transactions").json())
@@ -115,7 +114,7 @@ def test_risk_level_is_correct(client):
     assert rows["V1"]["risk_level"] == "HIGH"  # 35 + 30
     assert rows["H1"]["risk_level"] == "HIGH"  # 35 + 25 rapid repeat
     assert rows["A1"]["risk_level"] == "MEDIUM"  # 25 rapid repeat
-    assert rows["F1"]["risk_level"] == "MEDIUM"  # 25 failed
+    assert "F1" not in rows
     for row in rows.values():
         assert row["risk_level"] == row["risk_category"]
 
@@ -141,7 +140,7 @@ def test_window_seconds_query_param_changes_outcome(client):
     assert "A2" not in narrow_rows
 
     # Failed/high-value rows are unaffected by the window.
-    assert "F1" in narrow_rows
+    assert "F1" not in narrow_rows
     assert "V1" in narrow_rows
 
 
@@ -161,11 +160,10 @@ def test_row_with_empty_transaction_id_keeps_original_reasons(client):
     assert len(empty_id_rows) == 1
     assert empty_id_rows[0]["fraud_reasons"] == [
         "High-value transaction",
-        "Failed transaction",
         "Very high transaction amount",
     ]
-    assert empty_id_rows[0]["risk_level"] == "CRITICAL"
-    assert empty_id_rows[0]["risk_score"] == 90
+    assert empty_id_rows[0]["risk_level"] == "HIGH"
+    assert empty_id_rows[0]["risk_score"] == 65
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +195,7 @@ def test_transaction_risk_values(client):
 
     expected = {
         "C1": (0, "LOW"),
-        "F1": (25, "MEDIUM"),
+        "F1": (0, "LOW"),
         "A1": (25, "MEDIUM"),
         "A2": (25, "MEDIUM"),
         "H1": (60, "HIGH"),
@@ -242,7 +240,7 @@ def test_transactions_invalid_risk_category_is_rejected(client):
 
 def test_transactions_status_filter_and_limit_keep_scores(client):
     failed = client.get("/api/transactions?status=failed").json()
-    assert [(r["transaction_id"], r["risk_score"]) for r in failed] == [("F1", 25)]
+    assert [(r["transaction_id"], r["risk_score"]) for r in failed] == [("F1", 0)]
 
     limited = client.get("/api/transactions?limit=2").json()
     assert len(limited) == 2
@@ -285,8 +283,8 @@ def test_risk_summary(client):
     assert response.status_code == 200
     body = response.json()
     assert body["total_transactions"] == 7
-    assert body["category_counts"] == {"LOW": 1, "MEDIUM": 4, "HIGH": 2, "CRITICAL": 0}
-    assert body["average_risk_score"] == round((0 + 25 * 4 + 60 + 65) / 7, 2)
+    assert body["category_counts"] == {"LOW": 2, "MEDIUM": 3, "HIGH": 2, "CRITICAL": 0}
+    assert body["average_risk_score"] == round((0 + 0 + 25 * 3 + 60 + 65) / 7, 2)
     assert body["categories"] == [
         {"category": "LOW", "min_score": 0, "max_score": 24},
         {"category": "MEDIUM", "min_score": 25, "max_score": 49},

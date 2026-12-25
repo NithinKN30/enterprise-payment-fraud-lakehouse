@@ -36,3 +36,7 @@ Thumbs.db
 datasets/*.db
 
 datasets/delta/
+# Generated synthetic benchmark data
+datasets/baselines/
+datasets/raw/synthetic_transactions.csv
+datasets/raw/synthetic_transaction_labels.csv
