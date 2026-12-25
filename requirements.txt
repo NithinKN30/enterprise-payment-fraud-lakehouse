@@ -1,5 +1,6 @@
 py4j==0.10.9.9
 pyspark==4.2.0
+delta-spark==4.5.0
 fastapi
 uvicorn[standard]
 pytest
