@@ -34,3 +34,5 @@ Thumbs.db
 
 # Generated databases
 datasets/*.db
+
+datasets/delta/
